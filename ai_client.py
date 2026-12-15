@@ -738,18 +738,34 @@ STATE_TAG = "[[ESTADO]]"
 
 
 def split_state_block(text: str) -> Tuple[str, Optional[Dict[str, Any]]]:
-    """Separa o bloco [[ESTADO]] do texto. O bloco SEMPRE sai do texto, mesmo quando vem quebrado."""
-    t = text or ""
-    i = t.rfind(STATE_TAG)
-    if i < 0:
-        return t.strip(), None
-    visible, raw = t[:i].rstrip(), t[i + len(STATE_TAG):]
-    visible = re.sub(r"```(?:json)?\s*$", "", visible).rstrip()
-    obj = _parse_json_obj(raw)
-    if obj is None:
+    """Remove metadados internos de estado mesmo se o modelo escrever o marcador incompleto."""
+    t = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+
+    # Aceita [[ESTADO]], [[ESTADO] e variações de espaços/maiúsculas.
+    matches = list(re.finditer(r"(?im)^\s*\[\[\s*ESTADO\s*\]\]?\s*$", t))
+    if matches:
+        marker = matches[-1]
+        visible = t[:marker.start()].rstrip()
+        raw = t[marker.end():]
+        obj = _parse_json_obj(raw)
+        if obj is not None:
+            st = clean_state(obj)
+            return visible, (None if state_is_empty(st) else st)
+        # Mesmo com JSON inválido, nunca exponha o bloco técnico.
         return visible, None
-    st = clean_state(obj)
-    return visible, (None if state_is_empty(st) else st)
+
+    # Proteção caso o modelo omita o marcador e deixe somente o JSON no final.
+    state_json = re.search(
+        r"(?is)(?:^|\n)\s*```(?:json)?\s*\n?\s*(\{.*?\})\s*```?\s*$", t
+    )
+    if state_json:
+        candidate = _parse_json_obj(state_json.group(1))
+        if isinstance(candidate, dict) and any(k in candidate for k in ("objetivo", "fatos", "decisoes", "pendente", "detalhes", "resumo")):
+            t = t[:state_json.start()].rstrip()
+
+    # O nome do pipeline é metadado da interface, não conteúdo da resposta.
+    t = re.sub(r"(?im)^\s*Pipeline\s*[→>-].*$", "", t).strip()
+    return t, None
 
 
 PIPELINE_STATE_OMNI = (
@@ -761,7 +777,9 @@ PIPELINE_STATE_OMNI = (
 )
 PIPELINE_STATE_GROQ = (
     "\n\n=== ESTADO (tarefa extra, depois da resposta) ===\n"
-    "Depois da resposta final, escreva em uma nova linha " + STATE_TAG + " seguido de UM JSON, sem texto depois: o estado FINAL da conversa. "
+    "Depois da resposta final, escreva em uma nova linha exatamente " + STATE_TAG + " seguido de UM JSON, sem texto depois. "
+    "Esse bloco é metadado interno e NUNCA pode aparecer na resposta visível; não use marcador incompleto. "
+    "O estado FINAL da conversa deve partir do ESTADO CANDIDATO e do ESTADO ATUAL. "
     "Parta do ESTADO CANDIDATO (sugerido pela etapa anterior) e do ESTADO ATUAL, descarte tudo o que não aparece na conversa, "
     "mantenha em fatos/decisoes/pendente só o essencial e mande as nuances restantes para detalhes. "
     '{"objetivo":"","fatos":[],"decisoes":[],"pendente":[],"detalhes":[],"resumo":""}'

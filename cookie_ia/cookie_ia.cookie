@@ -1,0 +1,166 @@
+// 🍪 COOKIE IA — IA completa em CookieScript: tela -> API -> pipeline de IA -> memória.
+// Conversa por texto e voz, lê imagem/PDF/planilha/código, cria arquivos, código, PDF e imagens (SVG).
+//
+//   python3 cookie.py run exemplos/cookie_ia/cookie_ia.cookie     (abre http://localhost:3000)
+//
+// Precisa de uma chave de IA no .env (GROQ_API_KEY, GROK_API_KEY ou um OmniRoute seu).
+// Para criar PDF: pip install reportlab
+// Para a voz falar (Modo conversa): pip install edge-tts gTTS
+app "Cookie IA" porta 3000
+
+usar "os"
+usar "sys"
+usar "base64"
+
+// descobre a pasta deste arquivo (funciona de qualquer diretório)
+pasta = os.path.abspath("exemplos/cookie_ia")
+para a em sys.argv {
+  se a.endswith("cookie_ia.cookie") { pasta = os.path.dirname(os.path.abspath(a)) }
+}
+sys.path.insert(0, pasta)
+
+// carrega o .env ANTES do ai_client (ele lê as chaves na hora do import)
+arq_env = os.path.join(pasta, ".env")  // na mesma pasta do cookie_ia.html
+se os.path.exists(arq_env) {
+  para linha em ler(arq_env).splitlines() {
+    linha = linha.strip()
+    se "=" em linha e nao linha.startswith("#") {
+      par = linha.split("=", 1)
+      os.environ.setdefault(par[0].strip(), par[1].strip().strip("\"'"))
+    }
+  }
+}
+
+usar "ai_client"
+usar "cookie_ai"
+usar "memory_store"
+usar "file_analyzer"
+usar "cookie_ia_arquivos"
+usar "cookie_ia_agente"
+usar "cookie_ia_voz"
+
+// troca a persona do pipeline para Cookie IA (sem editar o ai_client.py)
+ai_client.SYSTEM_BASE = ler(os.path.join(pasta, "cookie_ia_prompt.txt"))
+ai_client.PIPELINE_MAIN_SYSTEM = ai_client.PIPELINE_MAIN_SYSTEM.replace("Jertruge", "Cookie IA")
+pagina = ler(os.path.join(pasta, "cookie_ia.html"))
+saida_dir = os.path.join(os.environ.get("COOKIE_DATA_DIR", "data"), "gerados")
+estados = {}
+gerador = cookie_ai.CookieAIGenerator()  // DeepSeek local, carregado uma vez só
+memory_store.init_db()
+_tela("/", pagina)
+
+rota POST /api/chat {
+  mensagem = q.msg ou ""
+  anexos = q.arquivos ou []
+  se mensagem == "" e tamanho(anexos) == 0 { retorna {"erro": "Escreva algo ou anexe um arquivo."} }
+  sessao = memory_store.ensure_session(q.sessao)
+
+  // 1) lê os anexos (PDF, planilha, texto, código -> mensagem; imagem -> visão)
+  preparados = []
+  nomes = []
+  para a em anexos {
+    nomes.append(a["nome"])
+    preparados.append(file_analyzer.prepare_for_ai(a["nome"], base64.b64decode(a["b64"])))
+  }
+  ctx = file_analyzer.build_file_context(preparados)
+  pergunta = mensagem
+  se ctx[0] != "" { pergunta = (mensagem or "Analise o(s) arquivo(s) anexado(s).") + "\n\n" + ctx[0] }
+  imagens = ctx[1]
+
+  // 2) monta a conversa com histórico + memória de longo prazo
+  historico = memory_store.get_history(sessao, 30)
+  memoria = memory_store.memory_block_for_prompt()
+  mensagens = ai_client.build_messages(pergunta, memory_block=memoria, history=historico, file_parts=imagens)
+
+  // 3) TUDO passa pela pipeline: DeepSeek local -> OmniRoute -> Groq
+  novo_estado = {}
+  tente {
+    // a pipeline só lê texto: com imagem, um modelo de visão descreve antes
+    se tamanho(imagens) > 0 {
+      visao = ai_client.vision_chat(mensagens)
+      pergunta = pergunta + "\n\n=== Leitura das imagens anexadas (" + visao[1] + ") ===\n" + visao[0]
+      mensagens = ai_client.build_messages(pergunta, memory_block=memoria, history=historico)
+    }
+
+    // etapa 1: rascunho do DeepSeek local (só com ENABLE_LOCAL_AI=1 no .env)
+    rascunho = nulo
+    se os.environ.get("ENABLE_LOCAL_AI", "") == "1" {
+      tente { rascunho = gerador._gerar_com_deepseek(pergunta, mode="chat") }
+      pega erro_local { mostra("[DeepSeek local]", erro_local) }
+    }
+
+    // etapas 2 e 3: OmniRoute responde, Groq entra se ele falhar
+    etapas = []
+    pendente = nulo
+    se q.agente {
+      r = cookie_ia_agente.iniciar(pergunta, ai_client, memoria, historico)
+      etapas = r[2]
+      pendente = r[3]
+    } senao {
+      r = ai_client.pipeline_chat(mensagens, estado_atual=estados.get(sessao), state_out=novo_estado, deepseek_text=rascunho)
+    }
+    modelo = r[1]
+  } pega falha {
+    retorna {"erro": texto(falha)}
+  }
+  se novo_estado.get("estado") { estados[sessao] = novo_estado["estado"] }
+
+  // 4) separa texto e arquivos (código, SVG, PDF) da resposta
+  pronto = cookie_ia_arquivos.processar_resposta(r[0], saida_dir)
+
+  // 5) grava histórico e aprende fatos sobre o usuário
+  resumo_anexos = ""
+  se tamanho(nomes) > 0 { resumo_anexos = " [anexos: " + ", ".join(nomes) + "]" }
+  memory_store.append_message(sessao, "user", mensagem + resumo_anexos)
+  memory_store.append_message(sessao, "assistant", pronto["texto"])
+  memory_store.learn_from_exchange(mensagem, pronto["texto"])
+
+  retorna {"resposta": pronto["texto"], "arquivos": pronto["arquivos"], "modelo": modelo, "sessao": sessao, "etapas": etapas, "pendente": pendente}
+}
+
+rota POST /api/voz {
+  tente {
+    audio = cookie_ia_voz.sintetizar(q.texto ou "")
+  } pega falha {
+    retorna {"erro": texto(falha)}
+  }
+  retorna {"audio": base64.b64encode(audio).decode(), "mime": cookie_ia_voz.tipo(audio)}
+}
+
+rota GET /api/memoria {
+  retorna {"memorias": memory_store.export_memories()}
+}
+
+rota GET /api/conversas {
+  lista_c = []
+  para s em memory_store.list_sessions(30) {
+    h = memory_store.get_history(s["id"], 200)
+    se tamanho(h) > 0 { lista_c.append({"id": s["id"], "titulo": h[0]["content"][0:40]}) }
+  }
+  retorna {"conversas": lista_c}
+}
+
+rota GET /api/historico {
+  retorna {"mensagens": memory_store.get_history(texto(q.sessao), 200)}
+}
+
+rota POST /api/conversas/apagar {
+  memory_store.clear_session(q.sessao)
+  retorna {"ok": verdadeiro}
+}
+
+rota POST /api/memoria/apagar {
+  retorna {"apagadas": memory_store.clear_memories()}
+}
+
+rota POST /api/agente/aprovar {
+  tente {
+    r = cookie_ia_agente.continuar(q.id, q.aprovado)
+  } pega falha {
+    retorna {"erro": texto(falha)}
+  }
+  sessao = memory_store.ensure_session(q.sessao)
+  pronto = cookie_ia_arquivos.processar_resposta(r[0], saida_dir)
+  memory_store.append_message(sessao, "assistant", pronto["texto"])
+  retorna {"resposta": pronto["texto"], "arquivos": pronto["arquivos"], "modelo": r[1], "sessao": sessao, "etapas": r[2], "pendente": r[3]}
+}
