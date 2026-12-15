@@ -738,23 +738,23 @@ STATE_TAG = "[[ESTADO]]"
 
 
 def split_state_block(text: str) -> Tuple[str, Optional[Dict[str, Any]]]:
-    """Remove metadados internos de estado mesmo se o modelo escrever o marcador incompleto."""
+    """Separa a resposta visível dos metadados [[ESTADO]], mesmo colados na mesma linha."""
     t = (text or "").replace("\r\n", "\n").replace("\r", "\n")
 
-    # Aceita [[ESTADO]], [[ESTADO] e variações de espaços/maiúsculas.
-    matches = list(re.finditer(r"(?im)^\s*\[\[\s*ESTADO\s*\]\]?\s*$", t))
-    if matches:
-        marker = matches[-1]
+    # O modelo pode devolver [[ESTADO]], [[ESTADO] ou o marcador colado ao JSON.
+    # Procura em qualquer posição, não apenas no início de uma linha.
+    marker = re.search(r"\[\[\s*ESTADO\s*\]\]?", t, flags=re.I)
+    if marker:
         visible = t[:marker.start()].rstrip()
         raw = t[marker.end():]
         obj = _parse_json_obj(raw)
         if obj is not None:
             st = clean_state(obj)
             return visible, (None if state_is_empty(st) else st)
-        # Mesmo com JSON inválido, nunca exponha o bloco técnico.
+        # O marcador indica conteúdo interno: nunca exiba o restante, mesmo inválido.
         return visible, None
 
-    # Proteção caso o modelo omita o marcador e deixe somente o JSON no final.
+    # Proteção se o modelo omitir o marcador e deixar apenas o JSON de estado no final.
     state_json = re.search(
         r"(?is)(?:^|\n)\s*```(?:json)?\s*\n?\s*(\{.*?\})\s*```?\s*$", t
     )
@@ -763,7 +763,7 @@ def split_state_block(text: str) -> Tuple[str, Optional[Dict[str, Any]]]:
         if isinstance(candidate, dict) and any(k in candidate for k in ("objetivo", "fatos", "decisoes", "pendente", "detalhes", "resumo")):
             t = t[:state_json.start()].rstrip()
 
-    # O nome do pipeline é metadado da interface, não conteúdo da resposta.
+    # Metadados do pipeline nunca são parte da resposta ao usuário.
     t = re.sub(r"(?im)^\s*Pipeline\s*[→>-].*$", "", t).strip()
     return t, None
 

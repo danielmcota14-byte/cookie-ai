@@ -43,11 +43,13 @@ usar "cookie_ia_voz"
 ai_client.SYSTEM_BASE = ler(os.path.join(pasta, "cookie_ia_prompt.txt"))
 ai_client.PIPELINE_MAIN_SYSTEM = ai_client.PIPELINE_MAIN_SYSTEM.replace("Jertruge", "Cookie IA")
 pagina = ler(os.path.join(pasta, "cookie_ia.html"))
+landing = ler(os.path.join(pasta, "landing.html"))
 saida_dir = os.path.join(os.environ.get("COOKIE_DATA_DIR", "data"), "gerados")
 estados = {}
 gerador = cookie_ai.CookieAIGenerator()  // DeepSeek local, carregado uma vez só
 memory_store.init_db()
-_tela("/", pagina)
+_tela("/chat", pagina)
+_tela("/", landing)
 
 rota POST /api/chat {
   mensagem = q.msg ou ""

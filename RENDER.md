@@ -16,10 +16,15 @@ O Render fornece `PORT` automaticamente. O servidor já escuta em `0.0.0.0` e us
 
 Para persistir conversas e arquivos entre deploys, adicione um **Persistent Disk** no Render montado em `/app/cookie_ia/data`. Sem disco persistente, o armazenamento local pode ser perdido em reinicializações ou novos deploys.
 
+## Navegação
+
+A rota `/` apresenta a landing page e o botão **Começar a conversar** abre `/chat`, que serve a interface original. As rotas `/api/*` permanecem iguais.
+
 ## Arquivos principais
 
 - `cookie_ia/cookie_ia.cookie`: backend e rotas da aplicação.
-- `cookie_ia/cookie_ia.html`: interface original enviada, com o anúncio Adsterra inserido após as respostas da IA.
+- `cookie_ia/landing.html`: nova página inicial pública (rota `/`).
+- `cookie_ia/cookie_ia.html`: interface original do chat, agora publicada na rota `/chat`.
 - `cookie_ia/cookie_ia_agente.py`, `cookie_ia_arquivos.py`, `cookie_ia_voz.py`, `cookie_ia_prompt.txt`: módulos de suporte enviados.
 - `cookie.py`, `cookie_lang.py`, `ai_client.py`, `memory_store.py` e demais módulos na raiz: runtime e serviços necessários.
 
