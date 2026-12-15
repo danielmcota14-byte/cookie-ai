@@ -81,6 +81,16 @@ try:
 except ImportError:
     ADMISSION = None
 
+# Cota por usuário (Firebase anônimo) — cookie_ia/cookie_ia_cota.py
+try:
+    import sys as _sys
+    _cota_dir = str(Path(__file__).resolve().parent / 'cookie_ia')
+    if _cota_dir not in _sys.path:
+        _sys.path.insert(0, _cota_dir)
+    import cookie_ia_cota as cota
+except ImportError:
+    cota = None
+
 try:
     from file_analyzer import prepare_for_ai, build_file_context, save_upload, MAX_FILE_BYTES
 except ImportError:
@@ -98,6 +108,7 @@ PORT = int(os.environ.get('PORT', 8080))
 CORS_PUBLIC_PREFIXES = (
     '/health', '/api/chat', '/api/providers', '/api/session/clear',
     '/api/memory/', '/api/upload_analyze', '/api/v1/', '/api/queue/',
+    '/api/cota',
 )
 # ALLOWED_ORIGINS="*" (padrão) ou lista separada por vírgula:
 # ALLOWED_ORIGINS=https://meusite.com,https://outro.netlify.app
@@ -228,6 +239,7 @@ class CookieIDEHandler(SimpleHTTPRequestHandler):
             '/api/providers':      self.api_providers,
             '/api/queue/join':     self.api_queue_join,
             '/api/queue/leave':    self.api_queue_leave,
+            '/api/cota':           self.api_cota,
             '/api/download':      self.api_download,
         }
 
@@ -667,6 +679,25 @@ class CookieIDEHandler(SimpleHTTPRequestHandler):
             uid = 'ip:' + (fwd.split(',')[0].strip() or self.client_address[0])
         return uid[:120]
 
+
+    def api_cota(self, data):
+        """Consulta a cota do usuário (Firebase anônimo) sem gastar mensagem."""
+        if cota is None:
+            self.send_json({'ok': False, 'erro': 'Módulo de cota não carregado.', 'motivo': 'config'})
+            return
+        info = cota.status(data.get('token') or data.get('id_token'))
+        if not info.get('ok'):
+            status_http = 401 if info.get('motivo') == 'auth' else 200
+            self.send_json({
+                'ok': False,
+                'motivo': info.get('motivo'),
+                'erro': info.get('erro'),
+                'error': info.get('erro'),
+                'cota': cota.publico(info),
+            }, status_http)
+            return
+        self.send_json({'ok': True, 'success': True, 'cota': cota.publico(info), **cota.publico(info)})
+
     def api_queue_join(self, data):
         """Entra (ou renova a vaga / posição na fila). O navegador chama de
         poucos em poucos segundos enquanto status == 'waiting'."""
@@ -720,6 +751,35 @@ class CookieIDEHandler(SimpleHTTPRequestHandler):
         if not message and not files_in:
             self.send_json({'success': False, 'error': 'Mensagem vazia.'})
             return
+
+        # --- Cota por usuário (Firebase anônimo) ---
+        # O navegador manda o ID token em data['token']. Cada uid anônimo tem
+        # a própria contagem em SQLite (cookie_cota.db).
+        cota_info = None
+        cota_uid = None
+        if cota is not None:
+            cota_info = cota.consumir(data.get('token') or data.get('id_token'))
+            if not cota_info.get('ok'):
+                # motivo 'auth' = token inválido/ausente; 'cota' = limite esgotado
+                status_http = 401 if cota_info.get('motivo') == 'auth' else 429
+                self.send_json({
+                    'success': False,
+                    'motivo': cota_info.get('motivo'),
+                    'error': cota_info.get('erro') or 'Cota esgotada.',
+                    'erro': cota_info.get('erro') or 'Cota esgotada.',
+                    'cota': cota.publico(cota_info),
+                }, status_http)
+                return
+            cota_uid = cota_info.get('uid')
+            # Preferir o uid do Firebase como identidade de memória/fila
+            if cota_uid and not (data.get('user_id') or data.get('user')):
+                data = dict(data)
+                data['user_id'] = cota_uid
+                user_id = cota_uid
+                if memory_store and hasattr(memory_store, 'user_scope'):
+                    scope = memory_store.user_scope(cota_uid)
+                else:
+                    scope = f'user:{cota_uid}'
 
         # Controle de entrada: acima do limite de usuários ativos, espera na fila
         if ADMISSION:
@@ -912,17 +972,23 @@ class CookieIDEHandler(SimpleHTTPRequestHandler):
                     texto = gen.responder(message)
                     usado = 'DeepSeek Local'
                 except Exception:
-                    self.send_json({'success': False, 'error': str(e)})
+                    if cota is not None and cota_uid:
+                        cota.devolver(cota_uid)
+                    self.send_json({'success': False, 'error': str(e), 'cota': cota.publico(cota_info) if cota and cota_info else None})
                     return
             elif self._ollama_running():
                 try:
                     texto = self._ollama_request(message)
                     usado = 'ollama'
                 except Exception:
-                    self.send_json({'success': False, 'error': str(e)})
+                    if cota is not None and cota_uid:
+                        cota.devolver(cota_uid)
+                    self.send_json({'success': False, 'error': str(e), 'cota': cota.publico(cota_info) if cota and cota_info else None})
                     return
             else:
-                self.send_json({'success': False, 'error': str(e)})
+                if cota is not None and cota_uid:
+                    cota.devolver(cota_uid)
+                self.send_json({'success': False, 'error': str(e), 'cota': cota.publico(cota_info) if cota and cota_info else None})
                 return
 
         # Extrai arquivos gerados pela IA
@@ -968,7 +1034,7 @@ class CookieIDEHandler(SimpleHTTPRequestHandler):
                 'chars': len(m.get('text') or ''),
             })
 
-        self.send_json({
+        resp = {
             'success': True,
             'resposta': visible or texto,
             'raw': texto,
@@ -985,7 +1051,10 @@ class CookieIDEHandler(SimpleHTTPRequestHandler):
             'memories': (memory_store.export_memories(scope) if memory_store and hasattr(memory_store, 'export_memories') else []),
             'estado': state_out.get('estado'),
             'context': self._context_info(client_history, message, len(history) + 1 if client_history else None),
-        })
+        }
+        if cota is not None and cota_info:
+            resp['cota'] = cota.publico(cota_info)
+        self.send_json(resp)
 
     def _context_info(self, client_history, message, kept=None):
         total = len(client_history) + 1

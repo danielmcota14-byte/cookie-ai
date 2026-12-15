@@ -1,3 +1,19 @@
+
+## Cota única por usuário (Firebase anônimo) — integração no servidor
+- **cookie_ide_app.py:** passou a usar `cookie_ia/cookie_ia_cota.py`.
+  - Cada pedido de chat manda o ID token do login anônimo do Firebase.
+  - O servidor valida o token (chaves públicas do Google), descobre o `uid` e conta mensagens desse uid em SQLite (`data/cookie_cota.db`).
+  - Rota nova: `POST /api/cota` (consulta sem gastar).
+  - `/api/chat` consome 1 da cota antes de chamar a IA; se a IA falhar, estorna (`devolver`).
+  - Respostas incluem o campo `cota` (`limite`, `usadas`, `restantes`, `reseta_em`).
+- **Frontend (`cookie_ia/cookie_ia.html`):** já fazia login anônimo e enviava o token — nada a mudar no HTML.
+- **Firebase Console (obrigatório uma vez):** Authentication → Sign-in method → **Anonymous** → Enable.
+- Variáveis de ambiente (já no `.env.example`):
+  - `FIREBASE_PROJECT_ID=cookiescript-bf257`
+  - `COTA_MENSAGENS=20` (0 = sem limite)
+  - `COTA_JANELA_HORAS=24` (0 = cota única, nunca renova)
+  - `COTA_EXIGIR_LOGIN=1`
+
 # Alterações (Jertruge)
 
 ## Pasta site/  (páginas do front-end)
