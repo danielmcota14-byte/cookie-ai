@@ -1,0 +1,7 @@
+// Fusão: 6 operações encadeadas, 1 passada pelos dados.
+x = fixa(lin(0, 1, 10_000_000))
+y = seno(x * 6.2831853) ** 2 + raiz(x) * 0.5 - x * x * 0.1 + exp(-x)
+mostra("backend:", info())
+mostra("soma:", soma(y))
+mostra("primeiros:", amostra(y, 3))
+mostra("fração acima de 1:", media(y > 1))

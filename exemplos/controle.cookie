@@ -1,0 +1,19 @@
+// Mesmo exemplo de controle de fluxo do README, na sintaxe unificada.
+numeros = [10, 15, 20, 25, 30]
+maiores = []
+para n em numeros {
+  se n > 20 { maiores = maiores + [n] }
+}
+mostra("maiores que 20:", maiores)
+
+fn area(base, altura) {
+  se base > 0 e altura > 0 { retorna base * altura }
+  retorna 0
+}
+mostra("área:", area(5, 10))
+
+tentativas = 0
+enquanto tentativas < 3 { tentativas += 1 }
+mostra("tentativas: ${tentativas}, dobro: ${tentativas * 2}")
+
+tente { x = 1 / 0 } pega err { mostra("erro tratado:", err) }

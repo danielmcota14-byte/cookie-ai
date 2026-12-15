@@ -1,0 +1,7 @@
+requests
+psutil
+pypdf
+# IA local (DeepSeek, já vem ligada por padrão - veja DISABLE_LOCAL_AI no .env.example)
+torch
+transformers
+accelerate

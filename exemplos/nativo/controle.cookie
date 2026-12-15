@@ -1,0 +1,16 @@
+numeros = [10, 15, 20, 25, 30]
+maiores = [0]
+para n em numeros {
+  se n > 20 { adicionar(maiores, n) }
+}
+mostra("maiores que 20:", maiores)
+
+fn area(base, altura) {
+  se base > 0 e altura > 0 { retorna base * altura }
+  retorna 0
+}
+mostra("área:", area(5, 10), area(2.5, 4))
+
+tentativas = 0
+enquanto tentativas < 3 { tentativas += 1 }
+mostra("tentativas: ${tentativas}, dobro: ${tentativas * 2}, metade: ${tentativas / 2}")

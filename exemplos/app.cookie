@@ -1,0 +1,25 @@
+// App completo em UM arquivo: compute (GPU) + backend + frontend.
+app "Brilho" porta 3000
+
+// kernel = expressão pura; tudo que for encadeado vira UM kernel fundido
+kernel onda(x, f)   = seno(x * f) ** 2
+kernel brilho(x, f) = onde(onda(x, f) > 0.5, onda(x, f) * 2, raiz(x) * 0.5)
+
+// criado uma vez, fica residente no dispositivo
+dados = fixa(lin(0, 1, 5_000_000))
+
+rota GET /api/info { retorna info() }
+
+rota GET /api/media {
+  f = q.f ou 6.28                       # parâmetro opcional da URL: ?f=10
+  y = brilho(dados, f)
+  retorna {"frequencia": f, "media": media(y), "maximo": maximo(y), "amostra": y}
+}
+
+tela "/" {
+  titulo "Brilho na GPU"
+  texto "Mude a frequência e calcule 5 milhões de pontos."
+  entrada f "frequência (ex: 6.28)"
+  botao "Calcular" -> /api/media
+  botao "Dispositivo" -> /api/info
+}

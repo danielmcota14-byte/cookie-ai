@@ -1,0 +1,17 @@
+// Crivo de Eratóstenes com vetor nativo (sem Python, sem NumPy).
+fn contar_primos(limite) {
+  marca = vetor(limite + 1, verdadeiro)
+  marca[0] = falso
+  marca[1] = falso
+  para i em intervalo(2, limite + 1) {
+    se i * i > limite { parar }
+    se marca[i] {
+      para j em intervalo(i * i, limite + 1, i) { marca[j] = falso }
+    }
+  }
+  total = 0
+  para m em marca { se m { total += 1 } }
+  retorna total
+}
+mostra("primos até 100:", contar_primos(100))
+mostra("primos até 10 milhões:", contar_primos(argumento(10000000)))

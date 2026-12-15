@@ -1,0 +1,6 @@
+requests
+psutil
+pypdf
+reportlab
+edge-tts
+gTTS

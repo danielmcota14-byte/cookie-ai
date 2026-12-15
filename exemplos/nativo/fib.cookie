@@ -1,0 +1,9 @@
+// Recursão: cada chamada com tipos diferentes gera sua própria versão nativa.
+fn fib(n) {
+  se n < 2 { retorna n }
+  retorna fib(n - 1) + fib(n - 2)
+}
+n = argumento(35)
+t0 = agora()
+mostra("fib(${n}) = ${fib(n)}")
+mostra("tempo: ${agora() - t0} s")
