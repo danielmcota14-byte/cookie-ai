@@ -73,6 +73,7 @@ aside{min-height:0;min-width:0}
 @keyframes p{50%{transform:scale(1.08)}}@keyframes g{to{transform:rotate(360deg)}}
 @media (max-width:720px){#lista{flex:none;width:100%;margin:6px 0 0;padding:4px 0 0;max-height:96px}}
 @media (prefers-reduced-motion:reduce){#conversa img{animation:none!important}}
+#cota{font-size:13px;color:#aaa;padding:10px 12px 0;border-top:1px solid #333;margin-top:8px;min-height:30px}
 #agente{border:1px solid var(--bd);border-radius:999px;padding:6px 16px}
 #agente[aria-pressed=true]{background:#000;color:#fff;border-color:#000}
 </style>
@@ -84,6 +85,7 @@ aside{min-height:0;min-width:0}
   <button id="voz">Modo conversa</button>
   <button id="mem">Memória</button>
   <div id="lista" aria-label="Conversas salvas"></div>
+  <div id="cota" aria-live="polite"></div>
 </aside>
 <main>
 <div id="msgs"></div>
@@ -104,6 +106,27 @@ aside{min-height:0;min-width:0}
   <img id="bola" alt=""><h2 id="fase" aria-live="polite"></h2><p id="legenda"></p>
   <div><button id="pular">Interromper e falar</button><button id="sair">Encerrar</button></div>
 </div>
+<script type="module">
+/* Login anônimo do Firebase: cada navegador recebe um uid próprio (guardado no IndexedDB, sobrevive a recarregar).
+   O servidor confere o token e conta a cota desse uid. */
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+const app = initializeApp({
+  apiKey: "AIzaSyD7teSvQ2Xmymr7zNhqi1KvY_fyXEtr0hE",
+  authDomain: "cookiescript-bf257.firebaseapp.com",
+  projectId: "cookiescript-bf257",
+  appId: "1:652455430126:web:7956298f2cf00bbfb1b0ff"
+});
+const auth = getAuth(app);
+const pronto = new Promise((ok, no) => {
+  const off = onAuthStateChanged(auth, async u => {
+    off();
+    try { ok(u || (await signInAnonymously(auth)).user); } catch (e) { window.cookieAuthErro = e.code || String(e); no(e); }
+  });
+});
+pronto.catch(() => {});
+window.cookieAuth = { token: async (forcar = false) => (await pronto).getIdToken(forcar) };
+</script>
 <script>
 "use strict";
 const $=s=>document.querySelector(s);
@@ -186,8 +209,8 @@ async function enviar(){
   let falar="";
   if(modoVoz)fase("pensando",m);
   try{
-    const r=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(corpo)});
-    const d=await r.json();
+    const d=await chamar("/api/chat",corpo);
+    if(d.cota)mostrarCota(d.cota);
     if(d.erro){esp.className="b ia er";esp.innerHTML=fmt(""+d.erro)}
     else{
       sessao=d.sessao;try{localStorage.setItem("cookie_ia_sessao",sessao)}catch(e){}
@@ -300,8 +323,30 @@ $("#sair").onclick=()=>ligarConversa(false);
 $("#pular").onclick=()=>{pararFala();pararOuvir();ouvir()};
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&modoVoz)ligarConversa(false)});
 
-async function api(url,corpo){const r=await fetch(url,corpo?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(corpo)}:undefined);
-  const d=await r.json();if(d.erro)throw new Error(d.erro);return d}
+/* ---------- login (Firebase) e cota ---------- */
+async function tokenFirebase(forcar){
+  for(let i=0;i<150&&!window.cookieAuth;i++)await new Promise(r=>setTimeout(r,100));
+  if(!window.cookieAuth)return null;
+  try{return await window.cookieAuth.token(!!forcar)}catch(e){return null}
+}
+async function chamar(url,corpo){
+  const enviarCom=async f=>(await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...corpo,token:await tokenFirebase(f)})})).json();
+  let d=await enviarCom(false);
+  if(d.motivo==="auth")d=await enviarCom(true); /* token vencido: renova e tenta de novo uma vez */
+  if(d.motivo==="auth"&&window.cookieAuthErro)d.erro="Não consegui entrar ("+window.cookieAuthErro+"). Veja se o login Anônimo está ligado no Firebase.";
+  return d;
+}
+function mostrarCota(c){
+  const el=$("#cota");if(!c||!c.limite){el.textContent="";return}
+  let t=c.restantes+" de "+c.limite+" mensagens restantes";
+  if(c.restantes===0&&c.reseta_em){const s=Math.max(0,Math.round(c.reseta_em-Date.now()/1000)),h=Math.floor(s/3600),m=Math.floor(s%3600/60);
+    t+=" · renova em "+(h?h+"h"+String(m).padStart(2,"0"):Math.max(1,m)+" min")}
+  el.textContent=t;
+}
+async function api(url,corpo){
+  const d=corpo?await chamar(url,corpo):await(await fetch(url)).json();
+  if(d.cota)mostrarCota(d.cota);
+  if(d.erro)throw new Error(d.erro);return d}
 $("#mem").onclick=async()=>{
   try{const l=(await api("/api/memoria")).memorias||[];
     const d=bolha("ia",l.length?"<b>O que eu lembro:</b><br>"+l.map(m=>esc(m.content)).join("<br>"):"Ainda não guardei nada sobre você.");
@@ -336,6 +381,7 @@ function saudacao(){const d=document.createElement("div");d.className="hero";
     b.onclick=()=>{txt.value=t+": ";txt.focus()};d.querySelector(".sug").appendChild(b)}
   msgs.appendChild(d)}
 saudacao();if(sessao)abrir(sessao);listar();txt.focus();
+api("/api/cota",{}).catch(e=>{$("#cota").textContent=e.message});
 </script>
 </body>
 </html>

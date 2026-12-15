@@ -5,3 +5,4 @@ pypdf
 torch
 transformers
 accelerate
+PyJWT[crypto]

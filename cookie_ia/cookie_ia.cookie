@@ -38,6 +38,7 @@ usar "file_analyzer"
 usar "cookie_ia_arquivos"
 usar "cookie_ia_agente"
 usar "cookie_ia_voz"
+usar "cookie_ia_cota"   // cota por usuário (login anônimo do Firebase)
 
 // troca a persona do pipeline para Cookie IA (sem editar o ai_client.py)
 ai_client.SYSTEM_BASE = ler(os.path.join(pasta, "cookie_ia_prompt.txt"))
@@ -68,6 +69,11 @@ rota POST /api/chat {
   pergunta = mensagem
   se ctx[0] != "" { pergunta = (mensagem or "Analise o(s) arquivo(s) anexado(s).") + "\n\n" + ctx[0] }
   imagens = ctx[1]
+
+  // cota: confere o token do Firebase e gasta 1 mensagem deste usuário (estorna se a IA falhar)
+  cota = cookie_ia_cota.consumir(q.token)
+  se nao cota["ok"] { retorna {"erro": cota["erro"], "motivo": cota["motivo"], "cota": cookie_ia_cota.publico(cota)} }
+  uid = cota["uid"]
 
   // 2) monta a conversa com histórico + memória de longo prazo
   historico = memory_store.get_history(sessao, 30)
@@ -103,6 +109,7 @@ rota POST /api/chat {
     }
     modelo = r[1]
   } pega falha {
+    cookie_ia_cota.devolver(uid)
     retorna {"erro": texto(falha)}
   }
   se novo_estado.get("estado") { estados[sessao] = novo_estado["estado"] }
@@ -117,7 +124,13 @@ rota POST /api/chat {
   memory_store.append_message(sessao, "assistant", pronto["texto"])
   memory_store.learn_from_exchange(mensagem, pronto["texto"])
 
-  retorna {"resposta": pronto["texto"], "arquivos": pronto["arquivos"], "modelo": modelo, "sessao": sessao, "etapas": etapas, "pendente": pendente}
+  retorna {"resposta": pronto["texto"], "arquivos": pronto["arquivos"], "modelo": modelo, "sessao": sessao, "etapas": etapas, "pendente": pendente, "cota": cookie_ia_cota.publico(cota)}
+}
+
+rota POST /api/cota {
+  c = cookie_ia_cota.status(q.token)
+  se nao c["ok"] { retorna {"erro": c["erro"], "motivo": c["motivo"]} }
+  retorna {"cota": cookie_ia_cota.publico(c)}
 }
 
 rota POST /api/voz {
@@ -156,13 +169,16 @@ rota POST /api/memoria/apagar {
 }
 
 rota POST /api/agente/aprovar {
+  cota = cookie_ia_cota.consumir(q.token)
+  se nao cota["ok"] { retorna {"erro": cota["erro"], "motivo": cota["motivo"], "cota": cookie_ia_cota.publico(cota)} }
   tente {
     r = cookie_ia_agente.continuar(q.id, q.aprovado)
   } pega falha {
+    cookie_ia_cota.devolver(cota["uid"])
     retorna {"erro": texto(falha)}
   }
   sessao = memory_store.ensure_session(q.sessao)
   pronto = cookie_ia_arquivos.processar_resposta(r[0], saida_dir)
   memory_store.append_message(sessao, "assistant", pronto["texto"])
-  retorna {"resposta": pronto["texto"], "arquivos": pronto["arquivos"], "modelo": r[1], "sessao": sessao, "etapas": r[2], "pendente": r[3]}
+  retorna {"resposta": pronto["texto"], "arquivos": pronto["arquivos"], "modelo": r[1], "sessao": sessao, "etapas": r[2], "pendente": r[3], "cota": cookie_ia_cota.publico(cota)}
 }
