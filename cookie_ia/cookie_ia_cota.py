@@ -55,6 +55,15 @@ def _janela_s():
         return 24 * 3600
 
 
+def _leeway_s():
+    """Tolerância de relógio (s) ao conferir iat/exp. Relógio do servidor fora de hora faz o Firebase
+    parecer 'inválido'. Padrão 300 s; configure com COTA_LEEWAY_S."""
+    try:
+        return max(0, int(os.environ.get("COTA_LEEWAY_S", "300")))
+    except ValueError:
+        return 300
+
+
 def _exigir_login():
     return os.environ.get("COTA_EXIGIR_LOGIN", "1").strip() != "0"
 
@@ -107,25 +116,31 @@ def verificar_token(token):
     try:
         cab = jwt.get_unverified_header(token)
         if cab.get("alg") != "RS256" or not cab.get("kid"):
+            print(f"[cota] cabeçalho do token inesperado: alg={cab.get('alg')} kid={'sim' if cab.get('kid') else 'não'}")
             raise ErroToken("Sessão inválida. Recarregue a página.")
         certs = _certificados()
         if cab["kid"] not in certs:
             certs = _certificados(forcar=True)  # o Google troca as chaves de tempos em tempos
         if cab["kid"] not in certs:
+            print("[cota] chave (kid) do token não existe nos certificados do Google")
             raise ErroToken("Sessão inválida. Recarregue a página.")
         chave = x509.load_pem_x509_certificate(certs[cab["kid"]].encode("utf-8")).public_key()
         dados = jwt.decode(
             token, chave, algorithms=["RS256"],
             audience=_projeto(), issuer="https://securetoken.google.com/" + _projeto(),
-            leeway=30, options={"require": ["exp", "iat", "sub"]},
+            leeway=_leeway_s(), options={"require": ["exp", "iat", "sub"]},
         )
     except ErroToken:
         raise
     except jwt.ExpiredSignatureError:
+        print("[cota] token expirado")
         raise ErroToken("Sua sessão expirou. Recarregue a página.")
-    except jwt.PyJWTError:
+    except jwt.PyJWTError as e:
+        # Motivo real no console do servidor (ex.: relógio fora de hora, projeto Firebase diferente)
+        print(f"[cota] token recusado: {type(e).__name__}: {e} (projeto esperado: {_projeto()})")
         raise ErroToken("Sessão inválida. Recarregue a página.")
-    except (OSError, ValueError):
+    except (OSError, ValueError) as e:
+        print(f"[cota] falha ao validar token: {type(e).__name__}: {e}")
         raise ErroToken("Não consegui validar sua sessão agora. Tente de novo em instantes.")
     uid = dados.get("sub")
     if not uid or not isinstance(uid, str) or len(uid) > 128:
